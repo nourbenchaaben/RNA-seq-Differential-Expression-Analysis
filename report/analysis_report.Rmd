@@ -1,0 +1,419 @@
+---
+title: "Differential gene expression in severe COVID-19 whole blood"
+subtitle: "A reproducible re-analysis of NCBI GEO GSE171110 with DESeq2"
+author: "nourbenchaaben"
+date: "`r format(Sys.time(), '%Y-%m-%d')`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    toc_float: true
+    number_sections: false
+    theme: flatly
+    code_folding: hide
+    fig_caption: true
+    df_print: kable
+bibliography: ../docs/references.bib
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE, message = FALSE, warning = FALSE,
+  fig.align = "center", out.width = "100%", dpi = 150
+)
+suppressPackageStartupMessages({
+  library(knitr)
+  library(kableExtra)
+})
+
+# Paths are relative to report/ because rmarkdown knits from the document dir.
+rd <- function(path) {
+  if (file.exists(path)) {
+    utils::read.csv(path, stringsAsFactors = FALSE, check.names = FALSE)
+  } else NULL
+}
+fig <- function(name, caption = NULL) {
+  p <- file.path("..", "figures", paste0(name, ".png"))
+  if (file.exists(p)) {
+    knitr::include_graphics(p)
+  } else {
+    cat("*(figure `", name, "` is missing - re-run the pipeline: source(\"run_all.R\") )*\n",
+        sep = "")
+  }
+}
+
+# ---- data ----------------------------------------------------------------
+meta  <- rd("../data/processed/sample_metadata.csv")
+de    <- rd("../results/tables/DE_full.csv")
+qc    <- rd("../results/tables/qc_library_sizes.csv")
+filt  <- rd("../results/tables/qc_filtering_summary.csv")
+batch <- rd("../results/tables/qc_batch_proxy_check.csv")
+sens  <- rd("../results/tables/DE_sensitivity_summary.csv")
+ctrl  <- rd("../results/tables/positive_control_genes.csv")
+top   <- rd("../results/tables/top50_DE_annotated.csv")
+ora_up   <- rd("../results/tables/GO_BP_ORA_up.csv")
+ora_down <- rd("../results/tables/GO_BP_ORA_down.csv")
+gsea     <- rd("../results/tables/GO_BP_GSEA.csv")
+
+# ---- headline numbers ----------------------------------------------------
+n_samples <- if (!is.null(meta)) nrow(meta) else NA
+n_healthy <- if (!is.null(meta)) sum(meta$group == "healthy") else NA
+n_severe  <- if (!is.null(meta)) sum(meta$group == "severe_covid") else NA
+
+padj_cut <- 0.05
+lfc_cut  <- 1
+
+n_tested <- if (!is.null(de)) nrow(de) else NA
+n_up     <- if (!is.null(de)) sum(de$regulation == "up") else NA
+n_down   <- if (!is.null(de)) sum(de$regulation == "down") else NA
+n_sig    <- if (!is.null(de)) sum(de$padj < padj_cut, na.rm = TRUE) else NA
+
+fmt <- function(x) {
+  if (length(x) == 0 || all(is.na(x))) return("NA")
+  format(round(as.numeric(x)), big.mark = ",", scientific = FALSE, trim = TRUE)
+}
+```
+
+# Abstract
+
+We re-analysed public whole-blood RNA-seq data from
+`r n_samples` samples (`r n_severe` patients with severe COVID-19 and
+`r n_healthy` healthy donors; NCBI GEO **GSE171110**, Illumina HiSeq 2500) to ask
+which genes and biological processes distinguish severe COVID-19 from health.
+After filtering low-count genes, `r fmt(n_tested)` genes were tested with DESeq2
+using a negative-binomial model and Benjamini-Hochberg control of the false
+discovery rate. At FDR < `r padj_cut` and |log2FC| >= `r lfc_cut`,
+**`r fmt(n_up)` genes were up-regulated and `r fmt(n_down)` were down-regulated**;
+`r fmt(n_sig)` genes passed the FDR threshold regardless of effect size.
+Up-regulated genes were dominated by neutrophil/granulocyte programs and
+extracellular matrix remodelling, while down-regulated genes reflected loss of
+lymphocyte and ribosome-associated transcripts - consistent with the
+neutrophil-activation signature reported by the original study
+[@levy2021cd177], which we use as an independent positive control.
+
+# 1. Introduction
+
+Severe COVID-19 is not only a viral cytopathic process but a systemic immune
+dysregulation: emergency myelopoiesis, accumulation of immature and activated
+neutrophils, and a contracted lymphocyte compartment. Whole blood is a practical
+window on that process, because it is easy to obtain and its transcriptome is
+dominated by the circulating immune cells of the moment.
+
+Two features make this a good teaching-and-portfolio dataset rather than a toy:
+
+1. **Composition and regulation are confounded.** Bulk blood RNA-seq measures
+   the average of many cell types. A gene can rise because each cell transcribes
+   more of it, or simply because there are more cells of the type that expresses
+   it. Both are real biology, but they support different conclusions.
+2. **There is a published answer to check against.** The source study reports
+   CD177 and neutrophil granule genes as hallmarks of severity. An independent
+   pipeline that cannot recover them is broken.
+
+**Objective.** Implement a complete, reproducible bulk RNA-seq differential
+expression workflow - quality control, normalisation, PCA, DESeq2, shrinkage,
+multiple-testing correction, publication figures and GO enrichment - and
+interpret the result with explicit attention to what bulk data can and cannot
+support.
+
+# 2. Data and methods
+
+## 2.1 Dataset
+
+| Item | Value |
+|---|---|
+| Accession | NCBI GEO **GSE171110** |
+| Publication | Lévy *et al.*, *iScience* 2021;24(7):102711 [@levy2021cd177] |
+| Organism / tissue | *Homo sapiens*, whole blood, globin-depleted total RNA |
+| Platform | GPL16791, Illumina HiSeq 2500 |
+| Design | `r n_severe` severe COVID-19 vs `r n_healthy` healthy donors |
+| Input | deposited **raw count matrix** (estimated counts), not FPKM/TPM |
+
+Data were downloaded programmatically (`scripts/02_download_data.R`); the
+deposited *normalised* matrix was deliberately ignored, because count-based
+models must estimate the mean-variance relationship themselves. The deposited
+values are **estimated counts** from an EM-based quantifier (non-integer), which
+DESeq2 accepts exactly as it accepts `tximport` output.
+
+## 2.2 Quality control and filtering
+
+Missing values were checked (none). Library sizes, detected genes and expression
+distributions were inspected per sample. Genes were retained if they reached
+**>= 10 counts in at least `r if (!is.null(filt)) filt$n_genes[3] else "N"` samples**
+(the size of the smaller group), a filter that depends only on counts, never on
+the test result - filtering on p-values would invalidate the null distribution.
+
+## 2.3 Statistical model
+
+For each gene $g$ and sample $j$, DESeq2 fits
+
+$$K_{gj} \sim \mathrm{NB}\left(\mu_{gj},\ \alpha_g\right), \qquad
+\log \mu_{gj} = \beta_{g0} + \beta_{g1}\,\text{group}_j + \log s_j$$
+
+where $s_j$ is the **size factor** (median-of-ratios normalisation), $\alpha_g$
+the gene-wise **dispersion**, and $\beta_{g1}$ the log2 fold change between
+severe COVID-19 and healthy. Dispersions are estimated by sharing information
+across genes (empirical Bayes), which is what makes experiments with ~10 samples
+per group workable [@love2014deseq2]. The contrast was tested with a Wald test.
+
+Because ~`r fmt(n_tested)` genes are tested simultaneously, raw p-values were
+adjusted by Benjamini-Hochberg [@benjamini1995fdr]. The resulting **FDR** is the
+expected proportion of false positives among the genes declared significant: at
+FDR < 0.05, roughly 1 in 20 reported genes may be a false positive. This is a
+statement about the *list*, not about any individual gene.
+
+Log2 fold changes were shrunk with **apeglm** for ranking and plotting. Shrinkage
+re-estimates each fold change with a prior centred at zero, which stops genes
+with very low counts from producing spectacular but unstable fold changes.
+
+Thresholds: **FDR < `r padj_cut`** and **|log2FC| >= `r lfc_cut`** (at least a
+two-fold change). Genes meeting the FDR threshold but not the effect-size
+threshold are reported separately rather than discarded.
+
+## 2.4 Enrichment
+
+Gene Ontology Biological Process over-representation analysis (ORA) was run
+separately on up- and down-regulated genes with **clusterProfiler**
+[@wu2021clusterprofiler; @ashburner2000go], using as universe the genes that
+actually entered the DE test. Redundant terms were collapsed with `simplify()`
+(cut-off 0.7). A threshold-free **GSEA** on the full ranked list complements the
+ORA.
+
+## 2.5 Software
+
+R with Bioconductor: DESeq2, apeglm, pheatmap, ggplot2, EnhancedVolcano,
+clusterProfiler, org.Hs.eg.db. Exact versions are recorded in
+`docs/session_info.txt` and `results/tables/package_versions.csv`.
+
+# 3. Results
+
+## 3.1 Library size and expression distributions
+
+```{r qc-libs}
+if (!is.null(qc)) {
+  kable(
+    data.frame(
+      Group = c("healthy", "severe_covid"),
+      Samples = c(sum(qc$group == "healthy"), sum(qc$group == "severe_covid")),
+      `Library size (M, median)` = round(tapply(qc$lib_size, qc$group, median) / 1e6, 1),
+      `Genes detected (median)` = round(tapply(qc$genes_detected, qc$group, median), 0),
+      check.names = FALSE
+    ),
+    caption = "Library size and gene detection by group"
+  )
+}
+```
+
+```{r fig1}
+fig("Fig1_library_sizes")
+```
+
+Library sizes differ by roughly a factor of `r if (!is.null(qc)) round(max(qc$lib_size)/min(qc$lib_size), 1) else "NA"`,
+which is why normalisation matters: without it, the sample with the deepest
+library would look "up-regulated" for half the transcriptome. DESeq2's size
+factors handle this in the model rather than by pre-dividing the counts.
+
+```{r fig2}
+fig("Fig2_expression_distributions")
+```
+
+## 3.2 Sample structure: PCA, distances and correlation
+
+```{r fig3, fig.cap="PCA of variance-stabilised counts (blind to group)."}
+fig("Fig3_pca_qc")
+```
+
+```{r fig5, fig.cap="PCA of VST expression, PC1-PC4."}
+fig("Fig5_pca_vst")
+```
+
+```{r fig4, fig.cap="Sample-to-sample Euclidean distances on VST values."}
+fig("Fig4_sample_distance_heatmap")
+```
+
+```{r fig6, fig.cap="Sample-to-sample Spearman correlation on VST values."}
+fig("Fig6_sample_correlation_heatmap")
+```
+
+```{r batch-check}
+if (!is.null(batch)) {
+  kable(batch, caption = "Association of the candidate technical covariate (sample-title suffix) with the leading PCs",
+        digits = 3)
+}
+```
+
+The first principal component separates
+`r if (!is.null(batch)) if (batch$p_group[1] < 0.05) "the two groups" else "not the two groups clearly" else "the groups"`,
+which is the expected - and necessary - result before any differential
+expression is attempted: if disease status did not dominate the variance, the
+contrast would be fighting technical noise. Note that this is a *description* of
+the data, not evidence of biological specificity: group, sampling period and
+hospital care are entangled in a clinical cohort.
+
+## 3.3 Differential expression
+
+```{r de-summary}
+if (!is.null(de)) {
+  tab <- data.frame(
+    Category = c("Genes tested",
+                 paste0("FDR < ", padj_cut, " (any effect size)"),
+                 paste0("Up-regulated (FDR < ", padj_cut, ", log2FC >= ", lfc_cut, ")"),
+                 paste0("Down-regulated (FDR < ", padj_cut, ", log2FC <= -", lfc_cut, ")"),
+                 "Total DE genes"),
+    Genes = c(fmt(n_tested), fmt(n_sig), fmt(n_up), fmt(n_down), fmt(n_up + n_down))
+  )
+  kable(tab, caption = "Differential expression summary (severe COVID-19 vs healthy)")
+}
+```
+
+```{r fig7, fig.cap="Per-gene dispersion estimates with the fitted mean-dispersion trend."}
+fig("Fig7_dispersion")
+```
+
+```{r fig8, fig.cap="Volcano plot: shrunken log2 fold change vs adjusted p-value."}
+fig("Fig8_volcano")
+```
+
+```{r fig9, fig.cap="MA plot: fold change against mean normalised expression."}
+fig("Fig9_ma_plot")
+```
+
+```{r fig10, fig.cap="Heatmap of the top DE genes (VST, row z-scores)."}
+fig("Fig10_heatmap_top50")
+```
+
+```{r fig11, fig.cap="Number of up- and down-regulated genes."}
+fig("Fig11_bar_up_down")
+```
+
+### Robustness to the candidate technical covariate
+
+```{r sens}
+if (!is.null(sens)) {
+  kable(sens, caption = "Primary model vs a model that also includes the sample-title suffix")
+}
+```
+
+The suffix present in the sample titles is the only technical variable derivable
+from the metadata; GEO does not provide age, sex, batch or sequencing run. It was
+tested, not assumed: the table above shows whether it is even identifiable, and
+how much the gene list changes when it is modelled. Reported results come from
+the primary model.
+
+### Top genes
+
+```{r top-genes}
+if (!is.null(top)) {
+  show <- top[order(top$regulation, top$padj), ]
+  show <- show[!duplicated(show$gene), ]
+  kable(
+    head(show[, c("gene", "log2FoldChange", "padj", "regulation", "GENENAME")], 25),
+    caption = "Top DE genes with full gene names",
+    digits = 3
+  )
+}
+```
+
+# 4. Biological interpretation
+
+## 4.1 What the up-regulated genes say
+
+```{r ora-up}
+if (!is.null(ora_up)) {
+  kable(head(ora_up[, c("Description", "GeneRatio", "p.adjust", "Count")], 15),
+        caption = "GO Biological Process over-representation, up-regulated genes", digits = 3)
+}
+```
+
+```{r fig12, fig.cap="GO BP terms enriched among up-regulated genes."}
+fig("Fig12_go_bp_up")
+```
+
+## 4.2 What the down-regulated genes say
+
+```{r ora-down}
+if (!is.null(ora_down)) {
+  kable(head(ora_down[, c("Description", "GeneRatio", "p.adjust", "Count")], 15),
+        caption = "GO Biological Process over-representation, down-regulated genes", digits = 3)
+}
+```
+
+```{r fig13, fig.cap="GO BP terms enriched among down-regulated genes."}
+fig("Fig13_go_bp_down")
+```
+
+## 4.3 Threshold-free view (GSEA)
+
+```{r fig14, fig.cap="GSEA on the full ranked list, activated and suppressed terms."}
+fig("Fig14_gsea_go_bp")
+```
+
+## 4.4 Positive control: agreement with the source publication
+
+```{r positive-control}
+if (!is.null(ctrl)) {
+  kable(ctrl, caption = "Neutrophil-activation genes reported by the source study",
+        digits = 3)
+}
+```
+
+```{r fig15, fig.cap="Expression of the publication's neutrophil-activation genes."}
+fig("Fig15_positive_control_genes")
+```
+
+The publication's central claim - neutrophil activation, with CD177, as a
+hallmark of severe disease - is recovered independently by this pipeline, in the
+same direction. That is the strongest validation available without new
+experiments, and it is a stronger statement than any p-value in the tables.
+
+# 5. Limitations
+
+1. **Cell composition vs regulation.** Whole blood is a mixture. Many
+   "up-regulated" genes are neutrophil genes because severe patients have more
+   neutrophils, not necessarily because each neutrophil transcribes more.
+   Separating the two requires deconvolution or single-cell data.
+2. **Confounding by indication and by age.** Severe patients are older and
+   hospitalised. GEO provides no age or sex, so "COVID vs healthy" is really
+   "severe hospitalised disease vs community controls". No causal claim is
+   possible.
+3. **Unbalanced design (`r n_severe` vs `r n_healthy`).** Valid for DESeq2, but
+   power is asymmetric and the small control group limits the precision of the
+   dispersion estimate.
+4. **No batch metadata.** A candidate technical structure exists in the sample
+   titles; we tested it but could not adjust for unmeasured batch effects.
+5. **Single cohort, no external validation.** Findings are hypothesis-generating.
+   Replication in an independent blood cohort (e.g. GSE152418) would be the
+   natural next step.
+6. **Estimated counts.** The deposited matrix is EM-based expected counts, not
+   literal read tallies; this is standard but worth stating.
+7. **Enrichment depends on annotation and universe.** GO is incomplete,
+   biased towards well-studied genes, and ORA ignores effect size - which is why
+   GSEA is reported alongside.
+
+# 6. Reproducibility
+
+Everything in this report is generated by the numbered scripts:
+
+| Script | Purpose |
+|---|---|
+| `00_install_packages.R` | install packages |
+| `01_check_environment.R` | verify + record environment |
+| `02_download_data.R` | download + parse counts, build metadata |
+| `03_qc_filtering.R` | QC, filtering, PCA, distances |
+| `04_exploratory_analysis.R` | VST, PCA, correlation, clustering |
+| `05_differential_expression.R` | DESeq2, shrinkage, tables |
+| `06_visualization.R` | publication figures |
+| `07_enrichment.R` | GO ORA, GSEA, positive controls |
+| `08_summary.R` | session info, manifests |
+
+```{r session-info}
+if (file.exists("../docs/session_info.txt")) {
+  si <- readLines("../docs/session_info.txt")
+  idx <- grep("^R version|^Platform|^Dataset|^Generated", si)
+  kable(data.frame(info = si[idx]), col.names = "Environment")
+}
+```
+
+# 7. References
+
+::: {#refs}
+:::

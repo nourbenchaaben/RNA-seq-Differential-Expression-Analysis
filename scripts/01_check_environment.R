@@ -21,11 +21,11 @@ required <- c(
   # CRAN
   "dplyr", "ggplot2", "readr", "tibble", "tidyr", "stringr", "purrr",
   "pheatmap", "RColorBrewer", "ggrepel", "patchwork", "scales",
-  "matrixStats", "sessioninfo",
+  "matrixStats", "sessioninfo", "renv", "rmarkdown", "knitr", "kableExtra",
   # Bioconductor
   "DESeq2", "apeglm", "SummarizedExperiment", "GEOquery",
   "AnnotationDbi", "org.Hs.eg.db", "clusterProfiler", "enrichplot",
-  "DOSE", "EnhancedVolcano"
+  "DOSE", "GO.db", "EnhancedVolcano"
 )
 
 ok <- vapply(required, requireNamespace, logical(1), quietly = TRUE)

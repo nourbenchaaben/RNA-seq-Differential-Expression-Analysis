@@ -1,0 +1,55 @@
+name: R syntax check
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  parse:
+    name: Parse all R code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "release"
+
+      - name: Parse every R script (no packages required)
+        run: |
+          Rscript -e '
+            files <- c(list.files("R",      pattern = "[.]R$", full.names = TRUE),
+                       list.files("scripts", pattern = "[.]R$", full.names = TRUE),
+                       "run_all.R")
+            ok <- TRUE
+            for (f in files) {
+              good <- tryCatch({ parse(file = f); TRUE },
+                               error = function(e) {
+                                 message("PARSE ERROR in ", f, ": ", conditionMessage(e))
+                                 FALSE
+                               })
+              if (!good) ok <- FALSE
+            }
+            if (!ok) quit(status = 1)
+            cat("All", length(files), "R files parse successfully\n")
+          '
+
+      - name: Check that R chunks in the report parse
+        run: |
+          Rscript -e '
+            lines <- readLines("report/analysis_report.Rmd", warn = FALSE)
+            starts <- grep("^```[{]r", lines)
+            ends   <- grep("^```$", lines)
+            n_ok <- 0
+            for (s in starts) {
+              e <- ends[ends > s][1]
+              if (is.na(e)) next
+              code <- paste(lines[(s + 1):(e - 1)], collapse = "\n")
+              tryCatch({ parse(text = code); n_ok <- n_ok + 1 },
+                       error = function(err) {
+                         stop("R chunk starting at line ", s, ": ", conditionMessage(err))
+                       })
+            }
+            cat("Parsed", n_ok, "R chunks in the report\n")
+          '

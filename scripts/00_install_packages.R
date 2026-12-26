@@ -64,7 +64,8 @@ cran_packages <- c(
   "renv",          # lock the environment (renv.lock)
   "rmarkdown",     # the analysis notebook
   "knitr",         # notebook engine
-  "svglite"        # vector (SVG) figures for publication
+  "svglite",       # vector (SVG) figures for publication
+  "kableExtra"     # formatted tables in the R Markdown report
 )
 
 # Bioconductor
@@ -78,6 +79,7 @@ bioc_packages <- c(
   "clusterProfiler",      # GO / KEGG over-representation analysis
   "enrichplot",           # enrichment dotplots / barplots
   "DOSE",                 # enrichment data structures used by clusterProfiler
+  "GO.db",                # GO ontology itself (needed by simplify())
   "EnhancedVolcano"       # publication-ready volcano plots
 )
 

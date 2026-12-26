@@ -23,7 +23,7 @@ data/
 | Normalized matrix | `GSE171110_Data_RNAseq_norm_counts_geo.txt.gz` (8.1 MB) — *not used for DE* |
 | Sample metadata | `GSE171110_series_matrix.txt.gz` |
 
-## Direct download links (copy/paste in a browser or use `scripts/01_download_data.R`)
+## Direct download links (copy/paste in a browser or use `scripts/02_download_data.R`)
 
 - Raw counts:
   `https://ftp.ncbi.nlm.nih.gov/geo/series/GSE171nnn/GSE171110/suppl/GSE171110_Data_RNAseq_raw_counts_geo.txt.gz`
@@ -43,9 +43,13 @@ data/raw/GSE171110_series_matrix.txt.gz
 
 | File | Created by | Content |
 |---|---|---|
-| `sample_metadata.csv` | `scripts/01_download_data.R` | one row per sample: GEO accession, title, group, patient code |
-| `counts_raw.csv` | `scripts/01_download_data.R` | gene symbols × 54 samples, integer-like estimated counts |
-| `dds_filtered.rds` | `scripts/02_qc_filtering.R` | `DESeqDataSet` after low-count filtering |
+| `counts_raw.rds` | `scripts/02_download_data.R` | gene x sample matrix used by the pipeline (exact, no CSV round-trip) |
+| `counts_raw.csv` | `scripts/02_download_data.R` | same matrix, human-readable |
+| `sample_metadata.csv` | `scripts/02_download_data.R` | one row per sample: GSM, label, group, title suffix, patient code |
+| `dds_filtered.rds` | `scripts/03_qc_filtering.R` | `DESeqDataSet` after low-count filtering |
+| `vsd_qc.rds` | `scripts/03_qc_filtering.R` | VST object used for QC (blind to group) |
+| `vsd.rds` | `scripts/04_exploratory_analysis.R` | VST object used for figures |
+| `dds_de.rds` | `scripts/05_differential_expression.R` | fitted model (size factors, dispersions, results) |
 
 > Why keep raw and processed separate? So a mistake in processing can never
 > corrupt the downloaded original, and so anyone can re-run the pipeline from

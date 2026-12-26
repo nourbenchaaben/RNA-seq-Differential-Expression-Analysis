@@ -1,0 +1,49 @@
+# ============================================================================
+# RNA-seq Differential Expression Analysis - .gitignore
+# Rule of thumb: version CODE, DOCUMENTATION and FIGURES.
+# Never version raw data, intermediate serialized objects, or session junk.
+# ============================================================================
+
+# ---- R session / RStudio ---------------------------------------------------
+.Rproj.user/
+.Rhistory
+.Rapp.history
+.RData
+.Ruserdata
+*.Rcheck/
+
+# ---- renv (keep renv.lock, ignore the local package library) --------------
+renv/library/
+renv/staging/
+renv/sandbox/
+renv/python/
+renv/local/
+
+# ---- Data (downloaded / generated, reproducible from scripts) -------------
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+
+# ---- Large binaries and serialized objects -------------------------------
+*.rds
+*.RDS
+*.h5
+*.hdf5
+*.tar
+*.tar.gz
+*.bam
+*.bai
+*.fa
+*.fasta
+
+# ---- Knitr / Quarto build artifacts --------------------------------------
+*_cache/
+*_files/
+
+# ---- OS / editor ----------------------------------------------------------
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

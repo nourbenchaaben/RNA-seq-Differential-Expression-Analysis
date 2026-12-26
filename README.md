@@ -34,7 +34,7 @@ and the software environment is recorded automatically.
 `R` · `Bioconductor` · `DESeq2` · `statistical modelling` · `multiple-testing
 correction (FDR)` · `PCA / clustering / QC` · `ggplot2` · `pheatmap` ·
 `EnhancedVolcano` · `clusterProfiler` · `GO enrichment` · `R Markdown` ·
-`reproducible pipelines` · `Git / GitHub` · `scientific writing`
+`reproducible pipelines` · `unit testing` · `Git / GitHub` · `scientific writing`
 
 ---
 
@@ -157,7 +157,14 @@ GEO FTP ──► 02_download_data.R ──► counts + metadata
 .
 ├── run_all.R                       # runs phases 2-8 in order
 ├── RNAseq-DE-Analysis.Rproj        # open in RStudio
-├── R/utils.R                       # theme, palettes, guards, save wrappers
+├── R/
+│   ├── utils.R                     # theme, palettes, guards, save wrappers
+│   └── io.R                        # GEO readers (unit-tested)
+├── tests/
+│   ├── run_tests.R                 # offline smoke test (60 s, no internet)
+│   ├── test_io.R                   # parser + filtering + figure-saving checks
+│   ├── test_de_pipeline.R          # DESeq2 on simulated data with known truth
+│   └── helpers.R                   # 20-line assertion framework
 ├── scripts/
 │   ├── 00_install_packages.R       # 19 CRAN + 11 Bioconductor packages
 │   ├── 01_check_environment.R      # verify + record versions
@@ -173,6 +180,7 @@ GEO FTP ──► 02_download_data.R ──► counts + metadata
 │   └── analysis_report.html        # rendered after running the pipeline
 ├── docs/
 │   ├── dataset_selection.md        # dataset dossier + verification log
+│   ├── walkthrough.md              # how to test it and what you should see
 │   ├── references.bib
 │   ├── session_info*.txt           # generated
 │   └── portfolio/                  # CV bullets, LinkedIn post, interview Q&A
@@ -199,6 +207,7 @@ cd RNA-seq-Differential-Expression-Analysis
 source("scripts/00_install_packages.R")   # ~20-60 min the first time
 source("scripts/01_check_environment.R")  # must end with "All packages present: TRUE"
 
+source("tests/run_tests.R")               # 60 s, offline: verifies the code
 source("run_all.R")                       # the whole analysis, ~10 min
 rmarkdown::render("report/analysis_report.Rmd")
 ```
@@ -211,6 +220,22 @@ Environment OK. Next step: source("scripts/01_check_environment.R")
 ```
 
 Outputs land in `results/tables/` (CSV) and `figures/` (PNG 300 dpi + PDF).
+
+### Testing it
+
+Two independent checks, both documented step by step in
+[`docs/walkthrough.md`](docs/walkthrough.md):
+
+1. **Offline smoke test (60 s, no download):** `source("tests/run_tests.R")` builds
+   synthetic count matrices with planted DE genes, then asserts that the parser
+   handles the GEO layout, that the filtering rule behaves, that size factors
+   track library sizes, that >= 80% of planted genes are recovered, and that the
+   false-positive rate stays controlled. Exits non-zero on failure.
+2. **Full run (~10 min):** `source("run_all.R")` — the real analysis on GSE171110,
+   ending with the knitted report.
+
+The tests exist because a real dataset is the wrong place to debug a parser: a
+volcano plot looks convincing even when the code is wrong.
 
 ---
 

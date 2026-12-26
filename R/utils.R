@@ -152,3 +152,15 @@ calc_cpm <- function(counts) {
   lib <- colSums(counts)
   sweep(counts, 2, lib, "/") * 1e6
 }
+
+## ---- Low-count filtering ---------------------------------------------------
+# The rule lives here so that it can be unit-tested and reused consistently.
+# IMPORTANT: it looks only at counts, never at a p-value. Filtering on the test
+# result would bias the null distribution and invalidate the FDR.
+filter_low_counts <- function(counts, min_count = 10, min_samples = NULL) {
+  if (is.null(min_samples)) {
+    stop("min_samples must be given (normally the size of the smaller group).",
+         call. = FALSE)
+  }
+  rowSums(counts >= min_count) >= min_samples
+}

@@ -23,6 +23,7 @@
 # =============================================================================
 
 source("R/utils.R")
+source("R/io.R")
 suppressPackageStartupMessages({
   library(dplyr)
 })
@@ -76,65 +77,6 @@ download_if_needed(matrix_url, matrix_gz)
 #   (a) the file is TAB separated, but some browsers/editors render tabs as
 #       spaces, so we detect the separator instead of assuming it;
 #   (b) columns are read as text first, so nothing is silently coerced.
-read_geo_counts <- function(gz_path) {
-  first_line <- readLines(gzfile(gz_path, "rt"), n = 1, warn = FALSE)
-  sep <- if (grepl("\t", first_line, fixed = TRUE)) "\t" else ""
-
-  if (!nzchar(sep)) {
-    warning("No tab character found in the header line; assuming whitespace.\n",
-            "  If parsing fails, run: readLines(gzfile('", gz_path, "'), n = 3)",
-            call. = FALSE)
-  }
-
-  dat <- utils::read.delim(
-    gz_path,
-    header           = FALSE,
-    sep              = sep,
-    quote            = "",
-    comment.char     = "",
-    check.names      = FALSE,
-    stringsAsFactors = FALSE,
-    colClasses       = "character",
-    fill             = !nzchar(sep)
-  )
-
-  if (nrow(dat) < 10000) {
-    stop("Only ", nrow(dat), " lines parsed - the file layout is not what we ",
-         "expect. Inspect the first 3 lines with readLines().", call. = FALSE)
-  }
-
-  sample_labels <- unlist(dat[1, -1], use.names = FALSE)
-  sample_ids    <- unlist(dat[2, -1], use.names = FALSE)
-  patient_codes <- unlist(dat[3, -1], use.names = FALSE)
-
-  body <- dat[-(1:3), , drop = FALSE]
-  genes <- trimws(body[[1]])
-
-  counts <- apply(body[, -1, drop = FALSE], 2, function(x) {
-    x <- trimws(x)
-    x[x == ""] <- "0"
-    suppressWarnings(as.numeric(x))
-  })
-  counts <- matrix(counts, nrow = length(genes))
-  rownames(counts) <- genes
-  colnames(counts) <- sample_labels
-
-  n_bad <- sum(is.na(counts))
-  if (n_bad > 0) {
-    stop(n_bad, " non-numeric or missing cells found in the count matrix. ",
-         "Inspect the offending rows before continuing.", call. = FALSE)
-  }
-
-  annotation <- data.frame(
-    sample_id      = sample_labels,
-    submitter_id   = sample_ids,
-    code_patient   = patient_codes,
-    stringsAsFactors = FALSE
-  )
-
-  list(counts = counts, annotation = annotation)
-}
-
 message("\nParsing count matrix ...")
 parsed <- read_geo_counts(counts_gz)
 counts <- parsed$counts
@@ -147,33 +89,6 @@ message("  parsed: ", fmt_int(nrow(counts)), " genes x ", ncol(counts), " sample
 # one line of tab-separated, double-quoted values, e.g.
 #   !Sample_title  "507-V Healthy"  "1-C Severe Covid-19" ...
 # Characteristics look like:  !Sample_characteristics_ch1  "status: Healthy" ...
-parse_series_matrix <- function(gz_path) {
-  lines <- readLines(gzfile(gz_path, "rt"), warn = FALSE)
-
-  field <- function(key) {
-    idx <- grep(paste0("^", key, "(\t| )"), lines)
-    if (length(idx) == 0) return(NULL)
-    vals <- regmatches(lines[idx[1]], gregexpr('"[^"]*"', lines[idx[1]]))[[1]]
-    gsub('^"|"$', "", vals)
-  }
-
-  gsm     <- field("!Sample_geo_accession")
-  title   <- field("!Sample_title")
-  charset <- field("!Sample_characteristics_ch1")
-
-  if (is.null(gsm) || is.null(title) || is.null(charset)) {
-    stop("Could not parse the series matrix: a required field is missing.",
-         call. = FALSE)
-  }
-  n <- length(gsm)
-  if (length(title) != n || length(charset) != n) {
-    stop("Inconsistent number of values in the series matrix.", call. = FALSE)
-  }
-
-  data.frame(gsm = gsm, title = title, characteristics = charset,
-             stringsAsFactors = FALSE)
-}
-
 message("Parsing series matrix ...")
 series <- parse_series_matrix(matrix_gz)
 

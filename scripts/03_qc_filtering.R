@@ -79,7 +79,8 @@ print(round(tapply(qc$lib_size, qc$group, summary) / 1e6, 2))
 # test result would bias the null distribution.
 min_count   <- 10
 min_samples <- min(table(meta$group))
-keep <- rowSums(counts >= min_count) >= min_samples
+keep <- filter_low_counts(counts, min_count = min_count,
+                          min_samples = min_samples)
 message("\nFiltering rule: >= ", min_count, " counts in >= ", min_samples, " samples")
 message("  genes before: ", fmt_int(nrow(counts)))
 message("  genes removed (all-zero): ", fmt_int(sum(rowSums(counts) == 0)))
